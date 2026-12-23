@@ -8,9 +8,11 @@
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#fff;font:16px/1.4 -apple-system,system-ui,sans-serif}
   video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
-  .tile{position:fixed;left:0;top:0;width:270px;height:230px;box-sizing:border-box;padding:18px;transform-origin:0 0;background:#fffdf7;color:#161616;border:3px solid;border-radius:10px;display:none;overflow:hidden}
-  .tile b{display:block;font-size:14px;letter-spacing:.08em;margin-bottom:8px}
-  .tile span{display:block;font-size:25px;line-height:1.22;overflow-wrap:break-word}
+  .tile{position:fixed;left:0;top:0;width:188px;height:188px;transform-origin:0 0;color:#161616;display:none;clip-path:polygon(29.29% 0,70.71% 0,100% 29.29%,100% 70.71%,70.71% 100%,29.29% 100%,0 70.71%,0 29.29%)}
+  .tile svg{position:absolute;inset:0;width:100%;height:100%}
+  .tile div{position:absolute;left:24px;top:29px;width:140px;height:130px;display:flex;flex-direction:column;justify-content:center;text-align:center}
+  .tile b{display:block;font-size:11px;letter-spacing:.08em;margin-bottom:4px}
+  .tile span{display:block;line-height:1.2;overflow-wrap:break-word}
   #start,#edit{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;padding:24px;box-sizing:border-box;text-align:center}
   #start{justify-content:center;gap:14px}
   #edit{justify-content:flex-start;gap:10px;background:rgba(0,0,0,.45);padding-top:60px}
@@ -1403,33 +1405,43 @@ AR.Detector.prototype.rotate2 = function (src, rotation) {
 
 </script>
 <script>
-const W = 270, H = 230, CODE = 85, INSET = 16;
+const S = 188, GAP = 6, CODE = 90, INSET = (S-CODE)/2;
 const CODE_PTS = [[INSET,INSET],[INSET+CODE,INSET],[INSET+CODE,INSET+CODE],[INSET,INSET+CODE]];
-const GX = (612 - 2*W)/3, GY = (792 - 3*H)/4;
-const sheetPos = i => [GX + (i%2)*(W+GX), GY + Math.floor(i/2)*(H+GY)];
+const SQUARE = [[0,0],[S,0],[S,S],[0,S]];
+const PLACES = [[0,0],[0,-1],[1,0],[0,1],[-1,0]];   // centre, top, right, bottom, left
+const sheetPos = i => [306 + PLACES[i][0]*(S+GAP) - S/2, 396 + PLACES[i][1]*(S+GAP) - S/2];
 const DEFAULTS = [
   ["CLAIM","Main Street should be car-free on weekends.","#1f5fbf"],
   ["REASON","Shops would get more foot traffic.","#1c7a45"],
+  ["OBJECTION","Shoppers who drive would go somewhere else.","#b3352b"],
   ["EVIDENCE","In a one-month trial, weekend sales rose at 7 of 10 shops.","#7a5a12"],
   ["REASON","Kids and older people could cross safely.","#1c7a45"],
-  ["OBJECTION","Shoppers who drive would go somewhere else.","#b3352b"],
-  ["ANSWER","The library parking lot is a 3-minute walk away.","#6a3fa0"],
 ];
 let saved = {};
-try { saved = JSON.parse(localStorage.getItem('tiles') || '{}'); } catch (e) {}
+try { saved = JSON.parse(localStorage.getItem('octagons') || '{}'); } catch (e) {}
 
 const $ = id => document.getElementById(id);
 const video = $('video');
 const tiles = DEFAULTS.map(([kind, text, color], i) => {
   const el = document.createElement('div');
-  el.className = 'tile'; el.style.borderColor = color;
+  el.className = 'tile';
+  el.innerHTML = '<svg viewBox="0 0 188 188"><polygon points="55.06,0 132.94,0 188,55.06 188,132.94 132.94,188 55.06,188 0,132.94 0,55.06" fill="#fffdf7" stroke-width="7"/></svg><div></div>';
+  el.querySelector('polygon').setAttribute('stroke', color);
+  const face = el.querySelector('div');
   const b = document.createElement('b'), s = document.createElement('span');
-  b.textContent = kind; b.style.color = color; s.textContent = saved[i] ?? text;
-  el.append(b, s); $('tiles').append(el);
-  const t = {el, s, kind, corners: null, seen: 0};
+  b.textContent = kind; b.style.color = color;
+  setText(s, saved[i] ?? text);
+  face.append(b, s); $('tiles').append(el);
+  const t = {el, face, s, kind, corners: null, seen: 0};
   el.addEventListener('click', () => openEditor(i));
   return t;
 });
+
+// Longer text gets smaller type so it stays inside the octagon at any angle.
+function setText(s, text) {
+  s.textContent = text;
+  s.style.fontSize = (text.length > 70 ? 14 : text.length > 45 ? 16 : 19) + 'px';
+}
 
 let editing = null;
 function openEditor(i) {
@@ -1439,8 +1451,8 @@ function openEditor(i) {
   $('edit').hidden = false; $('text').focus();
 }
 $('done').addEventListener('click', () => {
-  tiles[editing].s.textContent = saved[editing] = $('text').value;
-  try { localStorage.setItem('tiles', JSON.stringify(saved)); } catch (e) {}
+  setText(tiles[editing].s, saved[editing] = $('text').value);
+  try { localStorage.setItem('octagons', JSON.stringify(saved)); } catch (e) {}
   editing = null; $('edit').hidden = true; video.play();
 });
 
@@ -1502,22 +1514,31 @@ function tick() {
     // place every tile from the sheet fit, including ones whose code is covered or out of view
     tiles.forEach((t,i) => {
       const [ox,oy] = sheetPos(i);
-      update(t, [[0,0],[W,0],[W,H],[0,H]].map(([x,y]) => apply(sheet,[ox+x,oy+y])), now);
+      update(t, SQUARE.map(([x,y]) => apply(sheet,[ox+x,oy+y])), now);
     });
   } else {
     for (const [i, pts] of found) {
       const h = homography(CODE_PTS, pts);
-      if (h) update(tiles[i], [[0,0],[W,0],[W,H],[0,H]].map(p => apply(h,p)), now);
+      if (h) update(tiles[i], SQUARE.map(p => apply(h,p)), now);
     }
   }
   for (const t of tiles) {
-    const h = t.corners && now - t.seen < 500 ? homography([[0,0],[W,0],[W,H],[0,H]], t.corners) : null;
+    const h = t.corners && now - t.seen < 500 ? homography(SQUARE, t.corners) : null;
     if (!h) { t.el.style.display = 'none'; t.corners = null; continue; }
     t.el.style.display = 'block';
+    turnToViewer(t, h);
     t.el.style.transform = `matrix3d(${h[0]},${h[3]},0,${h[6]},${h[1]},${h[4]},0,${h[7]},0,0,1,0,${h[2]},${h[5]},0,1)`;
   }
   if (++frames && now - fpsAt > 1000) { fps = Math.round(frames*1000/(now-fpsAt)); frames = 0; fpsAt = now; }
   $('status').textContent = `${found.length} codes seen · ${fps} fps${sheet ? ' · whole sheet' : ''}`;
+}
+// Turn the words inside the tile so their baseline runs left to right on the screen.
+function turnToViewer(t, h) {
+  const back = homography(t.corners, SQUARE);
+  if (!back) return;
+  const [cx,cy] = apply(h, [S/2,S/2]);
+  const [rx,ry] = apply(back, [cx+20, cy]);
+  t.face.style.transform = `rotate(${Math.atan2(ry-S/2, rx-S/2)}rad)`;
 }
 // Smooth small jitters heavily, follow real movement quickly.
 function update(t, corners, now) {
