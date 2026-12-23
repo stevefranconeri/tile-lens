@@ -9,7 +9,7 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#fff;font:16px/1.4 -apple-system,system-ui,sans-serif}
   video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
   .tile{position:fixed;left:0;top:0;width:188px;height:188px;transform-origin:0 0;color:#161616;display:none;clip-path:polygon(29.29% 0,70.71% 0,100% 29.29%,100% 70.71%,70.71% 100%,29.29% 100%,0 70.71%,0 29.29%)}
-  .board{position:fixed;left:0;top:0;width:600px;height:600px;transform-origin:0 0;background:#d9d2c3;border-radius:18px;display:none}
+  .board{position:fixed;left:0;top:0;width:600px;height:600px;transform-origin:0 0;background:#f2eee4;border-radius:12px;display:none}
   .tile svg{position:absolute;inset:0;width:100%;height:100%}
   .tile div{position:absolute;left:24px;top:29px;width:140px;height:130px;display:flex;flex-direction:column;justify-content:center;text-align:center}
   .tile b{display:block;font-size:11px;letter-spacing:.08em;margin-bottom:4px}
@@ -29,7 +29,7 @@
 <div id="tiles"></div>
 <div id="start">
   <div style="font-size:24px;font-weight:700">Tile lens</div>
-  <div>Point your camera at the page with the big square code, keeping all of it in view. Tap a tile to rewrite it.</div>
+  <div>Point your camera at the page with the big square code, keeping all of it in view. Tilt the phone low to see the tiles run into the distance. Tap a tile to rewrite it.</div>
   <button id="go">Start camera</button>
   <div id="msg" role="status"></div>
 </div>
@@ -1410,9 +1410,9 @@ AR.Detector.prototype.rotate2 = function (src, rotation) {
 const S = 188, GAP = 6, CODE = 540, BOARD = 600;
 // The one printed code, centred on the page. Everything is placed relative to it.
 const CODE_PTS = [[306-CODE/2,396-CODE/2],[306+CODE/2,396-CODE/2],[306+CODE/2,396+CODE/2],[306-CODE/2,396+CODE/2]];
-const SQUARE = [[0,0],[S,0],[S,S],[0,S]];
-const PLACES = [[0,0],[0,-1],[1,0],[0,1],[-1,0]];   // centre, top, right, bottom, left
-const sheetPos = i => [306 + PLACES[i][0]*(S+GAP) - S/2, 396 + PLACES[i][1]*(S+GAP) - S/2];
+const STEP = S + GAP, REACH = 30;   // the field runs this many tiles out from the code in each direction
+const SMALLEST = 11;    // tiles drawn at once go up and down with the phone's speed, and the narrowest worth drawing (screen px)
+const PLACES = ['0,0','0,-1','1,0','0,1','-1,0'];   // the five starting tiles: centre, top, right, bottom, left
 const DEFAULTS = [
   ["CLAIM","Main Street should be car-free on weekends.","#1f5fbf"],
   ["REASON","Shops would get more foot traffic.","#1c7a45"],
@@ -1420,12 +1420,39 @@ const DEFAULTS = [
   ["EVIDENCE","In a one-month trial, weekend sales rose at 7 of 10 shops.","#7a5a12"],
   ["REASON","Kids and older people could cross safely.","#1c7a45"],
 ];
+const BLUE = '#1f5fbf', GREEN = '#1c7a45', RED = '#b3352b', GOLD = '#7a5a12';
+const MORE = [
+  ["CLAIM","Downtown should cap weekend parking fees.",BLUE],
+  ["REASON","Cafes could put tables in the street.",GREEN],
+  ["OBJECTION","Delivery trucks could not reach the shops.",RED],
+  ["EVIDENCE","Noise readings fell by a third on closed days.",GOLD],
+  ["REASON","Weekend markets would have room to set up.",GREEN],
+  ["OBJECTION","Traffic would spill onto side streets.",RED],
+  ["EVIDENCE","Bus ridership rose 12% during the trial.",GOLD],
+  ["CLAIM","The city should add bike lanes first.",BLUE],
+  ["REASON","Cleaner air outside the storefronts.",GREEN],
+  ["OBJECTION","People with limited mobility need curb access.",RED],
+  ["EVIDENCE","Three shop owners reported lower sales.",GOLD],
+  ["REASON","Street performers would draw a crowd.",GREEN],
+  ["OBJECTION","Barriers and staff cost money every weekend.",RED],
+  ["EVIDENCE","A survey of 400 residents: 58% in favour.",GOLD],
+  ["CLAIM","Try it in summer only.",BLUE],
+  ["OBJECTION","Winter weekends would be empty.",RED],
+  ["REASON","Easier to hold festivals.",GREEN],
+];
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem('octagons') || '{}'); } catch (e) {}
 
 const $ = id => document.getElementById(id);
 const video = $('video');
-const tiles = DEFAULTS.map(([kind, text, color], i) => {
+const tiles = new Map();   // "column,row" -> tile, made the first time it comes into view
+function tileAt(i, j) {
+  const key = i + ',' + j;
+  let t = tiles.get(key);
+  if (t) return t;
+  const start = PLACES.indexOf(key);
+  const [kind, text, color] = start >= 0 ? DEFAULTS[start] : MORE[((i*7 + j*11) % MORE.length + MORE.length) % MORE.length];
+  const slot = start >= 0 ? start : key;   // where an edit is remembered
   const el = document.createElement('div');
   el.className = 'tile';
   el.innerHTML = '<svg viewBox="0 0 188 188"><polygon points="55.06,0 132.94,0 188,55.06 188,132.94 132.94,188 55.06,188 0,132.94 0,55.06" fill="#fffdf7" stroke-width="7"/></svg><div></div>';
@@ -1433,12 +1460,13 @@ const tiles = DEFAULTS.map(([kind, text, color], i) => {
   const face = el.querySelector('div');
   const b = document.createElement('b'), s = document.createElement('span');
   b.textContent = kind; b.style.color = color;
-  setText(s, saved[i] ?? text);
+  setText(s, saved[slot] ?? text);
   face.append(b, s); $('tiles').append(el);
-  const t = {el, face, s, kind, corners: null, seen: 0};
-  el.addEventListener('click', () => openEditor(i));
+  t = {el, face, s, kind, slot};
+  el.addEventListener('click', () => openEditor(t));
+  tiles.set(key, t);
   return t;
-});
+}
 
 // Longer text gets smaller type so it stays inside the octagon at any angle.
 function setText(s, text) {
@@ -1446,16 +1474,16 @@ function setText(s, text) {
   s.style.fontSize = (text.length > 70 ? 14 : text.length > 45 ? 16 : 19) + 'px';
 }
 
-const board = {el: $('board'), corners: null, seen: 0};
+const board = $('board');
 let editing = null;
-function openEditor(i) {
-  editing = i; video.pause();
-  $('editKind').textContent = tiles[i].kind;
-  $('text').value = tiles[i].s.textContent;
+function openEditor(t) {
+  editing = t; video.pause();
+  $('editKind').textContent = t.kind;
+  $('text').value = t.s.textContent;
   $('edit').hidden = false; $('text').focus();
 }
 $('done').addEventListener('click', () => {
-  setText(tiles[editing].s, saved[editing] = $('text').value);
+  setText(editing.s, saved[editing.slot] = $('text').value);
   try { localStorage.setItem('octagons', JSON.stringify(saved)); } catch (e) {}
   editing = null; $('edit').hidden = true; video.play();
 });
@@ -1508,40 +1536,63 @@ function tick() {
   const s = Math.max(innerWidth/vw, innerHeight/vh), dx = (innerWidth-vw*s)/2, dy = (innerHeight-vh*s)/2;
   const marker = markers.find(m => m.id === 0);
   const now = performance.now();
-  const sheet = marker && homography(CODE_PTS, marker.corners.map(c => [c.x/k*s+dx, c.y/k*s+dy]));
-  if (sheet) {
-    const place = ([ox,oy], side) => [[0,0],[side,0],[side,side],[0,side]].map(([x,y]) => apply(sheet,[ox+x,oy+y]));
-    update(board, place([306-BOARD/2, 396-BOARD/2], BOARD), now);
-    tiles.forEach((t,i) => update(t, place(sheetPos(i), S), now));
+  if (marker) steady(marker.corners.map(c => [c.x/k*s+dx, c.y/k*s+dy]), now);
+  if (anchor && now - anchorAt > 500) anchor = null;
+  render(anchor && homography(CODE_PTS, anchor));
+  if (++frames && now - fpsAt > 1000) { fps = Math.round(frames*1000/(now-fpsAt)); frames = 0; fpsAt = now;
+    // phone cameras deliver about 30 a second, so falling well short means the drawing is too much
+    if (fps < 20) most = Math.max(80, most - 40); else if (fps > 26) most = Math.min(300, most + 20); }
+  $('status').textContent = `${marker ? 'code seen' : 'looking for the code'} · ${fps} fps · ${SIZES[size]}px · ${shown.size} tiles`;
+}
+// Where the square of page starting at (ox,oy) lands on screen, as a transform of its own
+// coordinates. Null when any of it is at or behind the camera.
+function local(H, ox, oy, side) {
+  const [a,b,c,d,e,f,g,h] = H;
+  const w0 = g*ox + h*oy + 1, near = 0.12 * (g*306 + h*396 + 1);
+  if (w0 < near || w0 + g*side < near || w0 + h*side < near || w0 + (g+h)*side < near) return null;
+  return [a/w0, b/w0, (a*ox+b*oy+c)/w0, d/w0, e/w0, (d*ox+e*oy+f)/w0, g/w0, h/w0];
+}
+const css = h => `matrix3d(${h[0]},${h[3]},0,${h[6]},${h[1]},${h[4]},0,${h[7]},0,0,1,0,${h[2]},${h[5]},0,1)`;
+let shown = new Set(), most = 220;
+// Lay the field of tiles over the plane of the printed code.
+function render(H) {
+  const found = [];
+  const hb = H && local(H, 306-BOARD/2, 396-BOARD/2, BOARD);
+  board.style.display = hb ? 'block' : 'none';
+  if (hb) board.style.transform = css(hb);
+  if (H) for (let i = -REACH; i <= REACH; i++) for (let j = -REACH; j <= REACH; j++) {
+    const h = local(H, 306 + i*STEP - S/2, 396 + j*STEP - S/2, S);
+    if (!h) continue;
+    const q = [apply(h,[0,0]), apply(h,[S,0]), apply(h,[S,S]), apply(h,[0,S])];
+    const xs = q.map(p => p[0]), ys = q.map(p => p[1]);
+    const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys);
+    const wide = Math.max(right-left, bottom-top);
+    if (right < 0 || left > innerWidth || bottom < 0 || top > innerHeight || wide < SMALLEST) continue;
+    found.push({i, j, h, wide});
   }
-  draw(board, BOARD, now);
-  for (const t of tiles) { const h = draw(t, S, now); if (h) turnToViewer(t, h); }
-  if (++frames && now - fpsAt > 1000) { fps = Math.round(frames*1000/(now-fpsAt)); frames = 0; fpsAt = now; }
-  $('status').textContent = `${marker ? 'code seen' : 'looking for the code'} · ${fps} fps · ${SIZES[size]}px`;
+  found.sort((p,q) => q.wide - p.wide);
+  const next = new Set();
+  for (const {i, j, h, wide} of found.slice(0, most)) {
+    const t = tileAt(i, j);
+    next.add(t);
+    t.el.style.display = 'block';
+    t.el.style.transform = css(h);
+    t.face.style.visibility = wide > 34 ? 'visible' : 'hidden';   // unreadable further off
+    // turn the words so their baseline runs left to right on the screen
+    const [u,v] = apply(h, [S/2,S/2]);
+    t.face.style.transform = `rotate(${Math.atan2(-(h[3]-h[6]*v), h[4]-h[7]*v)}rad)`;
+  }
+  for (const t of shown) if (!next.has(t)) t.el.style.display = 'none';
+  shown = next;
 }
-// Lay an element over its corners on screen, or hide it if they have not been seen lately.
-function draw(t, side, now) {
-  const h = t.corners && now - t.seen < 500 ? homography([[0,0],[side,0],[side,side],[0,side]], t.corners) : null;
-  if (!h) { t.el.style.display = 'none'; t.corners = null; return null; }
-  t.el.style.display = 'block';
-  t.el.style.transform = `matrix3d(${h[0]},${h[3]},0,${h[6]},${h[1]},${h[4]},0,${h[7]},0,0,1,0,${h[2]},${h[5]},0,1)`;
-  return h;
-}
-// Turn the words inside the tile so their baseline runs left to right on the screen.
-function turnToViewer(t, h) {
-  const back = homography(t.corners, SQUARE);
-  if (!back) return;
-  const [cx,cy] = apply(h, [S/2,S/2]);
-  const [rx,ry] = apply(back, [cx+20, cy]);
-  t.face.style.transform = `rotate(${Math.atan2(ry-S/2, rx-S/2)}rad)`;
-}
-// Smooth small jitters heavily, follow real movement quickly.
-function update(t, corners, now) {
-  if (t.corners) corners = corners.map((p,i) => {
-    const o = t.corners[i], a = Math.min(1, Math.max(0.2, Math.hypot(p[0]-o[0], p[1]-o[1])/25));
+// Smooth the code's corners: everything far away hangs off them, so small jitters matter.
+let anchor = null, anchorAt = 0;
+function steady(corners, now) {
+  if (anchor) corners = corners.map((p,n) => {
+    const o = anchor[n], a = Math.min(1, Math.max(0.12, Math.hypot(p[0]-o[0], p[1]-o[1])/30));
     return [o[0]+(p[0]-o[0])*a, o[1]+(p[1]-o[1])*a];
   });
-  t.corners = corners; t.seen = now;
+  anchor = corners; anchorAt = now;
 }
 
 $('go').addEventListener('click', async () => {
