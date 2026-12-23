@@ -1405,7 +1405,7 @@ AR.Detector.prototype.rotate2 = function (src, rotation) {
 
 </script>
 <script>
-const S = 188, GAP = 6, CODE = 90, INSET = (S-CODE)/2;
+const S = 188, GAP = 6, CODE = 124, INSET = (S-CODE)/2;
 const CODE_PTS = [[INSET,INSET],[INSET+CODE,INSET],[INSET+CODE,INSET+CODE],[INSET,INSET+CODE]];
 const SQUARE = [[0,0],[S,0],[S,S],[0,S]];
 const PLACES = [[0,0],[0,-1],[1,0],[0,1],[-1,0]];   // centre, top, right, bottom, left
@@ -1494,16 +1494,27 @@ function fitSheet(found) {
 const work = document.createElement('canvas');
 const ctx = work.getContext('2d', {willReadFrequently:true});
 const detector = new AR.Detector({dictionaryName:'ARUCO_MIP_36h12', maxHammingDistance:5});
+// Width of the picture that gets searched (long side). Slow phones step down, fast ones step up.
+const SIZES = [560, 720, 960];
+let size = 1, cost = 30, settle = 0;
+function adapt(ms) {
+  cost += (ms - cost) * 0.1;
+  if (++settle < 30) return;
+  if (cost > 45 && size > 0) { size--; cost = 30; settle = 0; }
+  else if (cost < 14 && size < SIZES.length-1) { size++; cost = 30; settle = 0; }
+}
 let lastTime = -1, frames = 0, fpsAt = performance.now(), fps = 0;
 
 function tick() {
   requestAnimationFrame(tick);
   if (editing !== null || video.readyState < 2 || video.currentTime === lastTime) return;
   lastTime = video.currentTime;
-  const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, 1100/Math.max(vw,vh));
+  const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, SIZES[size]/Math.max(vw,vh));
+  const began = performance.now();
   work.width = Math.round(vw*k); work.height = Math.round(vh*k);
   ctx.drawImage(video, 0, 0, work.width, work.height);
   const markers = detector.detect(ctx.getImageData(0, 0, work.width, work.height));
+  adapt(performance.now() - began);
   // camera pixels -> screen pixels, matching object-fit: cover
   const s = Math.max(innerWidth/vw, innerHeight/vh), dx = (innerWidth-vw*s)/2, dy = (innerHeight-vh*s)/2;
   const found = markers.filter(m => m.id < tiles.length)
@@ -1530,7 +1541,7 @@ function tick() {
     t.el.style.transform = `matrix3d(${h[0]},${h[3]},0,${h[6]},${h[1]},${h[4]},0,${h[7]},0,0,1,0,${h[2]},${h[5]},0,1)`;
   }
   if (++frames && now - fpsAt > 1000) { fps = Math.round(frames*1000/(now-fpsAt)); frames = 0; fpsAt = now; }
-  $('status').textContent = `${found.length} codes seen · ${fps} fps${sheet ? ' · whole sheet' : ''}`;
+  $('status').textContent = `${found.length} codes seen · ${fps} fps · ${SIZES[size]}px${sheet ? ' · whole sheet' : ''}`;
 }
 // Turn the words inside the tile so their baseline runs left to right on the screen.
 function turnToViewer(t, h) {
@@ -1553,7 +1564,7 @@ $('go').addEventListener('click', async () => {
   $('msg').textContent = 'Opening camera…';
   try {
     video.srcObject = await navigator.mediaDevices.getUserMedia({audio:false,
-      video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}}});
+      video:{facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720}}});
     await video.play();
     $('start').hidden = true; $('status').hidden = false;
     tick();
