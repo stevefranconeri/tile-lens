@@ -9,6 +9,7 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#fff;font:16px/1.4 -apple-system,system-ui,sans-serif}
   video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
   .tile{position:fixed;left:0;top:0;width:188px;height:188px;transform-origin:0 0;color:#161616;display:none;clip-path:polygon(29.29% 0,70.71% 0,100% 29.29%,100% 70.71%,70.71% 100%,29.29% 100%,0 70.71%,0 29.29%)}
+  .board{position:fixed;left:0;top:0;width:600px;height:600px;transform-origin:0 0;background:#d9d2c3;border-radius:18px;display:none}
   .tile svg{position:absolute;inset:0;width:100%;height:100%}
   .tile div{position:absolute;left:24px;top:29px;width:140px;height:130px;display:flex;flex-direction:column;justify-content:center;text-align:center}
   .tile b{display:block;font-size:11px;letter-spacing:.08em;margin-bottom:4px}
@@ -24,10 +25,11 @@
 </head>
 <body>
 <video id="video" playsinline muted autoplay></video>
+<div class="board" id="board"></div>
 <div id="tiles"></div>
 <div id="start">
   <div style="font-size:24px;font-weight:700">Tile lens</div>
-  <div>Point your camera at the page with the square codes. Tap a tile to rewrite it.</div>
+  <div>Point your camera at the page with the big square code, keeping all of it in view. Tap a tile to rewrite it.</div>
   <button id="go">Start camera</button>
   <div id="msg" role="status"></div>
 </div>
@@ -1405,8 +1407,9 @@ AR.Detector.prototype.rotate2 = function (src, rotation) {
 
 </script>
 <script>
-const S = 188, GAP = 6, CODE = 124, INSET = (S-CODE)/2;
-const CODE_PTS = [[INSET,INSET],[INSET+CODE,INSET],[INSET+CODE,INSET+CODE],[INSET,INSET+CODE]];
+const S = 188, GAP = 6, CODE = 540, BOARD = 600;
+// The one printed code, centred on the page. Everything is placed relative to it.
+const CODE_PTS = [[306-CODE/2,396-CODE/2],[306+CODE/2,396-CODE/2],[306+CODE/2,396+CODE/2],[306-CODE/2,396+CODE/2]];
 const SQUARE = [[0,0],[S,0],[S,S],[0,S]];
 const PLACES = [[0,0],[0,-1],[1,0],[0,1],[-1,0]];   // centre, top, right, bottom, left
 const sheetPos = i => [306 + PLACES[i][0]*(S+GAP) - S/2, 396 + PLACES[i][1]*(S+GAP) - S/2];
@@ -1443,6 +1446,7 @@ function setText(s, text) {
   s.style.fontSize = (text.length > 70 ? 14 : text.length > 45 ? 16 : 19) + 'px';
 }
 
+const board = {el: $('board'), corners: null, seen: 0};
 let editing = null;
 function openEditor(i) {
   editing = i; video.pause();
@@ -1476,26 +1480,11 @@ function homography(src, dst) {
 }
 const apply = (h,[x,y]) => { const w = h[6]*x + h[7]*y + 1; return [(h[0]*x+h[1]*y+h[2])/w, (h[3]*x+h[4]*y+h[5])/w]; };
 
-// If the visible codes still sit where they were printed, fit the whole sheet at once: far steadier.
-function fitSheet(found) {
-  if (found.length < 2) return null;
-  const src = [], dst = [];
-  for (const [i, pts] of found) {
-    const [ox,oy] = sheetPos(i);
-    CODE_PTS.forEach(([x,y], k) => { src.push([ox+x, oy+y]); dst.push(pts[k]); });
-  }
-  const h = homography(src, dst);
-  if (!h) return null;
-  const size = Math.hypot(dst[1][0]-dst[0][0], dst[1][1]-dst[0][1]);
-  const ok = src.every((p,k) => { const q = apply(h,p); return Math.hypot(q[0]-dst[k][0], q[1]-dst[k][1]) < size*0.08; });
-  return ok ? h : null;
-}
-
 const work = document.createElement('canvas');
 const ctx = work.getContext('2d', {willReadFrequently:true});
 const detector = new AR.Detector({dictionaryName:'ARUCO_MIP_36h12', maxHammingDistance:5});
 // Width of the picture that gets searched (long side). Slow phones step down, fast ones step up.
-const SIZES = [560, 720, 960];
+const SIZES = [400, 560, 720];
 let size = 1, cost = 30, settle = 0;
 function adapt(ms) {
   cost += (ms - cost) * 0.1;
@@ -1517,31 +1506,26 @@ function tick() {
   adapt(performance.now() - began);
   // camera pixels -> screen pixels, matching object-fit: cover
   const s = Math.max(innerWidth/vw, innerHeight/vh), dx = (innerWidth-vw*s)/2, dy = (innerHeight-vh*s)/2;
-  const found = markers.filter(m => m.id < tiles.length)
-    .map(m => [m.id, m.corners.map(c => [c.x/k*s+dx, c.y/k*s+dy])]);
+  const marker = markers.find(m => m.id === 0);
   const now = performance.now();
-  const sheet = fitSheet(found);
+  const sheet = marker && homography(CODE_PTS, marker.corners.map(c => [c.x/k*s+dx, c.y/k*s+dy]));
   if (sheet) {
-    // place every tile from the sheet fit, including ones whose code is covered or out of view
-    tiles.forEach((t,i) => {
-      const [ox,oy] = sheetPos(i);
-      update(t, SQUARE.map(([x,y]) => apply(sheet,[ox+x,oy+y])), now);
-    });
-  } else {
-    for (const [i, pts] of found) {
-      const h = homography(CODE_PTS, pts);
-      if (h) update(tiles[i], SQUARE.map(p => apply(h,p)), now);
-    }
+    const place = ([ox,oy], side) => [[0,0],[side,0],[side,side],[0,side]].map(([x,y]) => apply(sheet,[ox+x,oy+y]));
+    update(board, place([306-BOARD/2, 396-BOARD/2], BOARD), now);
+    tiles.forEach((t,i) => update(t, place(sheetPos(i), S), now));
   }
-  for (const t of tiles) {
-    const h = t.corners && now - t.seen < 500 ? homography(SQUARE, t.corners) : null;
-    if (!h) { t.el.style.display = 'none'; t.corners = null; continue; }
-    t.el.style.display = 'block';
-    turnToViewer(t, h);
-    t.el.style.transform = `matrix3d(${h[0]},${h[3]},0,${h[6]},${h[1]},${h[4]},0,${h[7]},0,0,1,0,${h[2]},${h[5]},0,1)`;
-  }
+  draw(board, BOARD, now);
+  for (const t of tiles) { const h = draw(t, S, now); if (h) turnToViewer(t, h); }
   if (++frames && now - fpsAt > 1000) { fps = Math.round(frames*1000/(now-fpsAt)); frames = 0; fpsAt = now; }
-  $('status').textContent = `${found.length} codes seen · ${fps} fps · ${SIZES[size]}px${sheet ? ' · whole sheet' : ''}`;
+  $('status').textContent = `${marker ? 'code seen' : 'looking for the code'} · ${fps} fps · ${SIZES[size]}px`;
+}
+// Lay an element over its corners on screen, or hide it if they have not been seen lately.
+function draw(t, side, now) {
+  const h = t.corners && now - t.seen < 500 ? homography([[0,0],[side,0],[side,side],[0,side]], t.corners) : null;
+  if (!h) { t.el.style.display = 'none'; t.corners = null; return null; }
+  t.el.style.display = 'block';
+  t.el.style.transform = `matrix3d(${h[0]},${h[3]},0,${h[6]},${h[1]},${h[4]},0,${h[7]},0,0,1,0,${h[2]},${h[5]},0,1)`;
+  return h;
 }
 // Turn the words inside the tile so their baseline runs left to right on the screen.
 function turnToViewer(t, h) {
